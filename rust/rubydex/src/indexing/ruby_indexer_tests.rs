@@ -2974,7 +2974,7 @@ mod constant_reference_tests {
         assert_constant_references_eq!(
             &context,
             [
-                "<C1>", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11"
+                "<C1>", "C1", "C2", "C3", "C4", "C5", "C7", "C6", "C8", "C9", "C10", "C11"
             ]
         );
     }
