@@ -990,16 +990,16 @@ impl<'a> RubyIndexer<'a> {
             return;
         }
 
-        let Some(lexical_nesting_id) = parent_nesting_id else {
-            return;
-        };
-
         // Mixin operations with multiple arguments are inserted in reverse, so that they are processed in the expected
         // order by resolution
         for (id, offset) in mixin_arguments.into_iter().rev() {
             let constant_ref_id =
                 self.local_graph
                     .add_constant_reference(ConstantReference::new(id, self.uri_id, offset));
+
+            let Some(lexical_nesting_id) = parent_nesting_id else {
+                continue;
+            };
 
             let mixin = match mixin_type {
                 MixinType::Include => Mixin::Include(IncludeDefinition::new(constant_ref_id)),
