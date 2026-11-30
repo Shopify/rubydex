@@ -1991,7 +1991,8 @@ impl Visit<'_> for RubyIndexer<'_> {
             // that the receiver's singleton class gets created, which completion depends on
             node.call_operator_loc()
         } else {
-            node.message_loc()
+            // The call shorthand `foo.(arg)` is named `call` but has no message location
+            node.message_loc().or_else(|| node.call_operator_loc())
         };
 
         let Some(message_loc) = message_loc else {
