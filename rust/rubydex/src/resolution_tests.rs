@@ -69,6 +69,34 @@ mod constant_resolution_tests {
     }
 
     #[test]
+    fn resolving_constant_paths_through_self() {
+        let mut context = graph_test();
+        context.index_uri("file:///bar.rb", {
+            r"
+            class Foo
+              CONST = 1
+              self::CONST
+              def self.a = self::CONST
+              def b = self.class::CONST
+            end
+            class Bar < Foo
+              def c = self.class::CONST
+              class << self
+                def d = self::CONST
+              end
+            end
+            "
+        });
+        context.resolve();
+
+        assert_constant_reference_to!(context, "Foo::CONST", "file:///bar.rb:3:9-3:14");
+        assert_constant_reference_to!(context, "Foo::CONST", "file:///bar.rb:4:22-4:27");
+        assert_constant_reference_to!(context, "Foo::CONST", "file:///bar.rb:5:23-5:28");
+        assert_constant_reference_to!(context, "Foo::CONST", "file:///bar.rb:8:23-8:28");
+        assert_constant_reference_to!(context, "Foo::CONST", "file:///bar.rb:10:19-10:24");
+    }
+
+    #[test]
     fn resolving_nested_reference_that_refer_to_top_level_constant() {
         let mut context = graph_test();
         context.index_uri("file:///bar.rb", {

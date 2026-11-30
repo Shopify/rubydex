@@ -975,6 +975,33 @@ mod class_and_module_tests {
     }
 
     #[test]
+    fn index_constant_paths_through_self_only_when_self_is_known() {
+        let context = index_source({
+            "
+            module M
+              def a = self.class::X
+            end
+            class C
+              def b = self::X
+              class << self
+                self::X
+              end
+            end
+            "
+        });
+
+        assert_local_diagnostics_eq!(
+            &context,
+            [
+                "DynamicConstantReference: Dynamic constant reference (2:11-2:21)",
+                "DynamicConstantReference: Dynamic constant reference (5:11-5:15)",
+                "DynamicConstantReference: Dynamic constant reference (7:5-7:9)"
+            ],
+            severity: Severity::Information
+        );
+    }
+
+    #[test]
     fn index_module_node() {
         let context = index_source({
             "

@@ -203,6 +203,61 @@ impl<'a> RubyOperationBuilder<'a> {
         })
     }
 
+    /// Returns the name of the namespace that `self` (`self::X`) or `self.class` (`self.class::X`) evaluates to, when
+    /// it is statically known: `self` in a class or module body, in a `def self.` method and in a method of
+    /// `class << self`; `self.class` in an instance method of a class. In a module, `self.class` is the including
+    /// class, so it stays dynamic.
+    fn self_namespace_name_id(&self, node: &ruby_prism::Node) -> Option<NameId> {
+        let through_class = Self::self_or_self_class(node)?;
+
+        // `None` in a namespace body, `Some(true)` in a `def self.` method, `Some(false)` in an instance method
+        let singleton_method = match self.nesting_stack.last()? {
+            Nesting::Method { receiver } => match receiver {
+                Some(NestingReceiver::SelfReceiver(_)) => Some(true),
+                Some(NestingReceiver::ConstantReceiver(_)) => return None,
+                None => Some(false),
+            },
+            Nesting::LexicalScope { .. } | Nesting::Owner { .. } => None,
+        };
+
+        let (name_id, is_module) = self.nesting_stack.iter().rev().find_map(|nesting| match nesting {
+            Nesting::LexicalScope { name_id, is_module } | Nesting::Owner { name_id, is_module } => {
+                Some((*name_id, *is_module))
+            }
+            Nesting::Method { .. } => None,
+        })?;
+        let attached_name_id = match self.names.get(&name_id)?.parent_scope() {
+            ParentScope::Attached(attached_name_id) => Some(*attached_name_id),
+            _ => None,
+        };
+
+        match (attached_name_id, singleton_method, through_class) {
+            (None, Some(false), true) if !is_module => Some(name_id),
+            (None, None | Some(true), false) => Some(name_id),
+            (Some(attached_name_id), Some(false), false) => Some(attached_name_id),
+            _ => None,
+        }
+    }
+
+    /// Returns `Some(false)` for `self`, `Some(true)` for `self.class` and `None` for any other node
+    fn self_or_self_class(node: &ruby_prism::Node) -> Option<bool> {
+        match node {
+            ruby_prism::Node::SelfNode { .. } => Some(false),
+            ruby_prism::Node::CallNode { .. } => {
+                let call = node.as_call_node().unwrap();
+                let is_self_class = call.name().as_slice() == b"class"
+                    && call.arguments().is_none()
+                    && call.block().is_none()
+                    && call
+                        .receiver()
+                        .is_some_and(|receiver| receiver.as_self_node().is_some());
+
+                is_self_class.then_some(true)
+            }
+            _ => None,
+        }
+    }
+
     fn current_visibility(&self) -> &VisibilityModifier {
         self.visibility_stack
             .last()
@@ -284,20 +339,24 @@ impl<'a> RubyOperationBuilder<'a> {
 
                 if let Some(parent) = constant.parent() {
                     match parent {
-                        ruby_prism::Node::ConstantPathNode { .. } | ruby_prism::Node::ConstantReadNode { .. } => {}
+                        ruby_prism::Node::ConstantPathNode { .. } | ruby_prism::Node::ConstantReadNode { .. } => {
+                            parent_scope_id = self
+                                .index_constant_reference(&parent, true)
+                                .map_or(ParentScope::None, ParentScope::Some);
+                        }
                         _ => {
-                            self.add_diagnostic(
-                                Rule::DynamicConstantReference,
-                                Offset::from_prism_location(&parent.location()),
-                                "Dynamic constant reference".to_string(),
-                            );
-                            return None;
+                            let Some(self_name_id) = self.self_namespace_name_id(&parent) else {
+                                self.add_diagnostic(
+                                    Rule::DynamicConstantReference,
+                                    Offset::from_prism_location(&parent.location()),
+                                    "Dynamic constant reference".to_string(),
+                                );
+                                return None;
+                            };
+
+                            parent_scope_id = ParentScope::Some(self_name_id);
                         }
                     }
-
-                    parent_scope_id = self
-                        .index_constant_reference(&parent, true)
-                        .map_or(ParentScope::None, ParentScope::Some);
                 } else {
                     parent_scope_id = ParentScope::TopLevel;
                 }
