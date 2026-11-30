@@ -638,7 +638,7 @@ impl<'a> RubyIndexer<'a> {
                 return Some(self.local_graph.add_constant_reference(ConstantReference::new(
                     id,
                     self.uri_id,
-                    Offset::from_prism_location(&n.location()),
+                    Offset::from_constant_name(n),
                 )));
             }
 
@@ -651,7 +651,7 @@ impl<'a> RubyIndexer<'a> {
                     return Some(self.local_graph.add_constant_reference(ConstantReference::new(
                         id,
                         self.uri_id,
-                        Offset::from_prism_location(&receiver.location()),
+                        Offset::from_constant_name(&receiver),
                     )));
                 }
             }
@@ -840,6 +840,8 @@ impl<'a> RubyIndexer<'a> {
     /// or `None` if the chain ends in a non-constant value.
     fn index_constant_alias_target(&mut self, value: &ruby_prism::Node) -> Option<NameId> {
         match value {
+            // The caller visits a dynamic path as a value, which reports it
+            ruby_prism::Node::ConstantPathNode { .. } if is_dynamic_constant_path(Some(value)) => None,
             ruby_prism::Node::ConstantReadNode { .. } | ruby_prism::Node::ConstantPathNode { .. } => {
                 self.index_constant_reference(value, true)
             }
@@ -973,13 +975,17 @@ impl<'a> RubyIndexer<'a> {
                         Offset::from_prism_location(&arg.location()),
                     ))
                 } else if let Some(name_id) = self.index_constant_reference(&arg, false) {
-                    Some((name_id, Offset::from_prism_location(&arg.location())))
+                    Some((name_id, Offset::from_constant_name(&arg)))
                 } else {
                     self.local_graph.add_diagnostic(
                         Rule::DynamicAncestor,
                         Offset::from_prism_location(&arg.location()),
                         "Dynamic mixin argument".to_string(),
                     );
+                    // `index_constant_reference` already reported a constant path with a dynamic parent
+                    if !matches!(arg, ruby_prism::Node::ConstantPathNode { .. }) {
+                        self.visit(&arg);
+                    }
 
                     None
                 }
@@ -1022,6 +1028,7 @@ impl<'a> RubyIndexer<'a> {
 
         if method_receiver.is_none()
             && let Some(receiver) = node.receiver()
+            && receiver.as_constant_path_node().is_none()
         {
             self.visit(&receiver);
         }
@@ -1133,7 +1140,10 @@ impl<'a> RubyIndexer<'a> {
                 // Check if the receiver is `singleton_class`
                 let call_node = receiver.unwrap().as_call_node().unwrap();
 
-                if call_node.name().as_slice() == b"singleton_class" {
+                // A dynamic `foo::Bar` receiver fails here and is diagnosed again when the call is visited
+                if call_node.name().as_slice() == b"singleton_class"
+                    && !is_dynamic_constant_path(call_node.receiver().as_ref())
+                {
                     is_singleton_name = true;
                     self.method_receiver(call_node.receiver().as_ref(), call_node.location())
                 } else {
@@ -1784,7 +1794,7 @@ impl Visit<'_> for RubyIndexer<'_> {
                     let call_target_node = left.as_call_target_node().unwrap();
                     let method_receiver = self.method_receiver(Some(&call_target_node.receiver()), left.location());
 
-                    if method_receiver.is_none() {
+                    if method_receiver.is_none() && call_target_node.receiver().as_constant_path_node().is_none() {
                         self.visit(&call_target_node.receiver());
                     }
 
@@ -2221,6 +2231,7 @@ impl Visit<'_> for RubyIndexer<'_> {
 
                 if method_receiver.is_none()
                     && let Some(receiver) = node.receiver()
+                    && receiver.as_constant_path_node().is_none()
                 {
                     self.visit(&receiver);
                 }
@@ -2242,6 +2253,7 @@ impl Visit<'_> for RubyIndexer<'_> {
 
         if method_receiver.is_none()
             && let Some(receiver) = node.receiver()
+            && receiver.as_constant_path_node().is_none()
         {
             self.visit(&receiver);
         }
@@ -2260,6 +2272,7 @@ impl Visit<'_> for RubyIndexer<'_> {
 
         if method_receiver.is_none()
             && let Some(receiver) = node.receiver()
+            && receiver.as_constant_path_node().is_none()
         {
             self.visit(&receiver);
         }
@@ -2278,6 +2291,7 @@ impl Visit<'_> for RubyIndexer<'_> {
 
         if method_receiver.is_none()
             && let Some(receiver) = node.receiver()
+            && receiver.as_constant_path_node().is_none()
         {
             self.visit(&receiver);
         }
@@ -2460,7 +2474,7 @@ impl Visit<'_> for RubyIndexer<'_> {
         let left = node.left();
         let method_receiver = self.method_receiver(Some(&left), left.location());
 
-        if method_receiver.is_none() {
+        if method_receiver.is_none() && left.as_constant_path_node().is_none() {
             self.visit(&left);
         }
 
@@ -2472,13 +2486,24 @@ impl Visit<'_> for RubyIndexer<'_> {
         let left = node.left();
         let method_receiver = self.method_receiver(Some(&left), left.location());
 
-        if method_receiver.is_none() {
+        if method_receiver.is_none() && left.as_constant_path_node().is_none() {
             self.visit(&left);
         }
 
         self.index_method_reference("||".to_string(), &node.location(), method_receiver);
         self.visit(&node.right());
     }
+}
+
+fn is_dynamic_constant_path(node: Option<&ruby_prism::Node>) -> bool {
+    node.and_then(ruby_prism::Node::as_constant_path_node)
+        .and_then(|path| path.parent())
+        .is_some_and(|parent| {
+            !matches!(
+                parent,
+                ruby_prism::Node::ConstantPathNode { .. } | ruby_prism::Node::ConstantReadNode { .. }
+            )
+        })
 }
 
 #[cfg(test)]
