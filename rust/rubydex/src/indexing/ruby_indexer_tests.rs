@@ -2974,7 +2974,7 @@ mod constant_reference_tests {
         assert_constant_references_eq!(
             &context,
             [
-                "<C1>", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11"
+                "<C1>", "C1", "C2", "C3", "C4", "C5", "C7", "C6", "C8", "C9", "C10", "C11"
             ]
         );
     }
@@ -3960,6 +3960,22 @@ mod mixin_tests {
         );
 
         assert_eq!(context.graph().definitions().len(), 0);
+    }
+
+    #[test]
+    fn index_mixins_outside_namespace_body_as_references() {
+        let context = index_source({
+            "
+            include Foo
+            included do
+              prepend Bar
+            end
+            on_load(:record) { extend Baz }
+            "
+        });
+
+        assert_no_local_diagnostics!(&context);
+        assert_constant_references_eq!(&context, ["Foo", "Bar", "Baz"]);
     }
 }
 
