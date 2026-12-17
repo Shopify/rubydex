@@ -642,7 +642,7 @@ impl<'a> RubyOperationBuilder<'a> {
                     .push(Operation::ReferenceConstant(op::ReferenceConstant {
                         name_id: id,
                         uri_id: self.uri_id,
-                        offset: Offset::from_prism_location(&n.location()),
+                        offset: Offset::from_constant_name(n),
                     }));
                 return Some(id);
             }
@@ -656,7 +656,7 @@ impl<'a> RubyOperationBuilder<'a> {
                         .push(Operation::ReferenceConstant(op::ReferenceConstant {
                             name_id: id,
                             uri_id: self.uri_id,
-                            offset: Offset::from_prism_location(&receiver.location()),
+                            offset: Offset::from_constant_name(&receiver),
                         }));
                     return Some(id);
                 }
@@ -847,7 +847,7 @@ impl<'a> RubyOperationBuilder<'a> {
                         Offset::from_prism_location(&arg.location()),
                     ))
                 } else if let Some(name_id) = self.index_constant_reference(&arg, false) {
-                    Some((name_id, Offset::from_prism_location(&arg.location())))
+                    Some((name_id, Offset::from_constant_name(&arg)))
                 } else {
                     self.add_diagnostic(
                         Rule::DynamicAncestor,
