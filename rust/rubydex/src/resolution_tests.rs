@@ -109,6 +109,33 @@ mod constant_resolution_tests {
     }
 
     #[test]
+    fn resolving_constant_path_does_not_fall_back_to_top_level() {
+        let mut context = graph_test();
+        context.index_uri("file:///foo.rb", {
+            r"
+            class Post; end
+            class Comment; end
+            module Helpers; end
+            class Parent
+              class Inner; end
+            end
+            class Child < Parent; end
+
+            Comment::Post
+            Helpers::Post
+            Object::Post
+            Child::Inner
+            "
+        });
+        context.resolve();
+
+        assert_constant_reference_unresolved!(context, "Post", "file:///foo.rb:9:10-9:14");
+        assert_constant_reference_unresolved!(context, "Post", "file:///foo.rb:10:10-10:14");
+        assert_constant_reference_to!(context, "Post", "file:///foo.rb:11:9-11:13");
+        assert_constant_reference_to!(context, "Parent::Inner", "file:///foo.rb:12:8-12:13");
+    }
+
+    #[test]
     fn resolving_reference_for_non_existing_declaration() {
         let mut context = graph_test();
         context.index_uri("file:///foo.rb", {
