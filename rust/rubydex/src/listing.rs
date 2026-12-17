@@ -40,10 +40,14 @@ impl FileDiscoveryJob {
 
     fn handle_file(&self, path: &Path) {
         if is_indexable_file(path) {
-            self.paths_tx
-                .send(path.to_path_buf())
-                .expect("file receiver dropped before run completion");
+            self.send_path(path);
         }
+    }
+
+    fn send_path(&self, path: &Path) {
+        self.paths_tx
+            .send(path.to_path_buf())
+            .expect("file receiver dropped before run completion");
     }
 
     fn send_error(&self, error: Errors) {
@@ -57,7 +61,7 @@ impl Job for FileDiscoveryJob {
     fn run(&self) {
         let Ok(read_dir) = self.path.read_dir() else {
             if self.path.is_file() {
-                self.handle_file(&self.path);
+                self.send_path(&self.path);
             } else {
                 self.send_error(Errors::FileError(format!(
                     "Failed to read directory `{}`",
@@ -242,6 +246,23 @@ mod tests {
             files,
             [baz.to_str().unwrap().to_string(), qux.to_str().unwrap().to_string()]
         );
+    }
+
+    #[test]
+    fn collect_explicit_files_without_an_indexable_extension() {
+        let context = Context::new();
+        let script = PathBuf::from("bin").join("console");
+        let neighbor = PathBuf::from("bin").join("setup");
+        context.touch(&script);
+        context.touch(&neighbor);
+
+        let (files, errors) = collect_document_paths(&context, &["bin/console"]);
+        assert_eq!(errors.as_slice(), []);
+        assert_eq!(files, [script.to_str().unwrap().to_string()]);
+
+        let (files, errors) = collect_document_paths(&context, &["bin"]);
+        assert_eq!(errors.as_slice(), []);
+        assert!(files.is_empty(), "Expected no files, got {files:?}");
     }
 
     #[test]
