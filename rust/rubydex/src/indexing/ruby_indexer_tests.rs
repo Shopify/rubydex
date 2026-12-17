@@ -292,6 +292,40 @@ mod constant_tests {
             });
         });
     }
+
+    #[test]
+    fn index_constant_multi_write_node_with_splat() {
+        let context = index_source({
+            "
+            FOO, *BAR = 1, 2, 3
+            *BAZ, QUX = 4, 5
+            A, *, B = 6
+            "
+        });
+
+        assert_no_local_diagnostics!(&context);
+        assert_eq!(context.graph().definitions().len(), 6);
+
+        assert_definition_at!(&context, "1:1-1:4", Constant, |def| {
+            assert_def_name_eq!(&context, def, "FOO");
+        });
+
+        assert_definition_at!(&context, "1:7-1:10", Constant, |def| {
+            assert_def_name_eq!(&context, def, "BAR");
+        });
+
+        assert_definition_at!(&context, "2:2-2:5", Constant, |def| {
+            assert_def_name_eq!(&context, def, "BAZ");
+        });
+
+        assert_definition_at!(&context, "2:7-2:10", Constant, |def| {
+            assert_def_name_eq!(&context, def, "QUX");
+        });
+
+        assert_definition_at!(&context, "3:7-3:8", Constant, |def| {
+            assert_def_name_eq!(&context, def, "B");
+        });
+    }
 }
 
 mod constant_alias_tests {
