@@ -391,6 +391,7 @@ impl<'a> RubyOperationBuilder<'a> {
 
         if method_receiver.is_none()
             && let Some(receiver) = node.receiver()
+            && receiver.as_constant_path_node().is_none()
         {
             self.visit(&receiver);
         }
@@ -445,7 +446,10 @@ impl<'a> RubyOperationBuilder<'a> {
             },
             Some(ruby_prism::Node::CallNode { .. }) => {
                 let call_node = receiver.unwrap().as_call_node().unwrap();
-                if call_node.name().as_slice() == b"singleton_class" {
+                // A dynamic `foo::Bar` receiver fails here and is diagnosed again when the call is visited
+                if call_node.name().as_slice() == b"singleton_class"
+                    && !is_dynamic_constant_path(call_node.receiver().as_ref())
+                {
                     is_singleton_name = true;
                     self.method_receiver(call_node.receiver().as_ref(), call_node.location())
                 } else {
@@ -642,7 +646,7 @@ impl<'a> RubyOperationBuilder<'a> {
                     .push(Operation::ReferenceConstant(op::ReferenceConstant {
                         name_id: id,
                         uri_id: self.uri_id,
-                        offset: Offset::from_prism_location(&n.location()),
+                        offset: Offset::from_constant_name(n),
                     }));
                 return Some(id);
             }
@@ -656,7 +660,7 @@ impl<'a> RubyOperationBuilder<'a> {
                         .push(Operation::ReferenceConstant(op::ReferenceConstant {
                             name_id: id,
                             uri_id: self.uri_id,
-                            offset: Offset::from_prism_location(&receiver.location()),
+                            offset: Offset::from_constant_name(&receiver),
                         }));
                     return Some(id);
                 }
@@ -847,13 +851,17 @@ impl<'a> RubyOperationBuilder<'a> {
                         Offset::from_prism_location(&arg.location()),
                     ))
                 } else if let Some(name_id) = self.index_constant_reference(&arg, false) {
-                    Some((name_id, Offset::from_prism_location(&arg.location())))
+                    Some((name_id, Offset::from_constant_name(&arg)))
                 } else {
                     self.add_diagnostic(
                         Rule::DynamicAncestor,
                         Offset::from_prism_location(&arg.location()),
                         "Dynamic mixin argument".to_string(),
                     );
+                    // `index_constant_reference` already reported a constant path with a dynamic parent
+                    if !matches!(arg, ruby_prism::Node::ConstantPathNode { .. }) {
+                        self.visit(&arg);
+                    }
                     None
                 }
             })
@@ -974,6 +982,8 @@ impl<'a> RubyOperationBuilder<'a> {
 
     fn index_constant_alias_target(&mut self, value: &ruby_prism::Node) -> Option<NameId> {
         match value {
+            // The caller visits a dynamic path as a value, which reports it
+            ruby_prism::Node::ConstantPathNode { .. } if is_dynamic_constant_path(Some(value)) => None,
             ruby_prism::Node::ConstantReadNode { .. } | ruby_prism::Node::ConstantPathNode { .. } => {
                 self.index_constant_reference(value, true)
             }
@@ -1735,7 +1745,7 @@ impl Visit<'_> for RubyOperationBuilder<'_> {
                     let call_target_node = left.as_call_target_node().unwrap();
                     let method_receiver = self.method_receiver(Some(&call_target_node.receiver()), left.location());
 
-                    if method_receiver.is_none() {
+                    if method_receiver.is_none() && call_target_node.receiver().as_constant_path_node().is_none() {
                         self.visit(&call_target_node.receiver());
                     }
 
@@ -2011,6 +2021,7 @@ impl Visit<'_> for RubyOperationBuilder<'_> {
 
                 if method_receiver.is_none()
                     && let Some(receiver) = node.receiver()
+                    && receiver.as_constant_path_node().is_none()
                 {
                     self.visit(&receiver);
                 }
@@ -2031,6 +2042,7 @@ impl Visit<'_> for RubyOperationBuilder<'_> {
         let method_receiver = self.method_receiver(node.receiver().as_ref(), node.location());
         if method_receiver.is_none()
             && let Some(receiver) = node.receiver()
+            && receiver.as_constant_path_node().is_none()
         {
             self.visit(&receiver);
         }
@@ -2048,6 +2060,7 @@ impl Visit<'_> for RubyOperationBuilder<'_> {
         let method_receiver = self.method_receiver(node.receiver().as_ref(), node.location());
         if method_receiver.is_none()
             && let Some(receiver) = node.receiver()
+            && receiver.as_constant_path_node().is_none()
         {
             self.visit(&receiver);
         }
@@ -2065,6 +2078,7 @@ impl Visit<'_> for RubyOperationBuilder<'_> {
         let method_receiver = self.method_receiver(node.receiver().as_ref(), node.location());
         if method_receiver.is_none()
             && let Some(receiver) = node.receiver()
+            && receiver.as_constant_path_node().is_none()
         {
             self.visit(&receiver);
         }
@@ -2211,7 +2225,7 @@ impl Visit<'_> for RubyOperationBuilder<'_> {
         let left = node.left();
         let method_receiver = self.method_receiver(Some(&left), left.location());
 
-        if method_receiver.is_none() {
+        if method_receiver.is_none() && left.as_constant_path_node().is_none() {
             self.visit(&left);
         }
 
@@ -2223,13 +2237,24 @@ impl Visit<'_> for RubyOperationBuilder<'_> {
         let left = node.left();
         let method_receiver = self.method_receiver(Some(&left), left.location());
 
-        if method_receiver.is_none() {
+        if method_receiver.is_none() && left.as_constant_path_node().is_none() {
             self.visit(&left);
         }
 
         self.index_method_reference("||".to_string(), &node.location(), method_receiver);
         self.visit(&node.right());
     }
+}
+
+fn is_dynamic_constant_path(node: Option<&ruby_prism::Node>) -> bool {
+    node.and_then(ruby_prism::Node::as_constant_path_node)
+        .and_then(|path| path.parent())
+        .is_some_and(|parent| {
+            !matches!(
+                parent,
+                ruby_prism::Node::ConstantPathNode { .. } | ruby_prism::Node::ConstantReadNode { .. }
+            )
+        })
 }
 
 #[cfg(test)]

@@ -35,6 +35,15 @@ impl Offset {
         Self::new(location.start(), location.end())
     }
 
+    /// The final name of a constant path, such as `B` in `A::B`, or the node's full location otherwise
+    #[must_use]
+    pub(crate) fn from_constant_name(node: &ruby_prism::Node) -> Self {
+        match node.as_constant_path_node() {
+            Some(path) => Self::from_prism_location(&path.name_loc()),
+            None => Self::from_prism_location(&node.location()),
+        }
+    }
+
     /// # Panics
     ///
     /// This function can panic if the RBS location offsets don't fit into u32
