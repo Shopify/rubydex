@@ -5733,6 +5733,71 @@ mod visibility_resolution_tests {
     }
 
     #[test]
+    fn retroactive_constant_visibility_on_promoted_constant_via_method_call() {
+        let mut context = graph_test();
+        context.index_uri(
+            "file:///foo.rb",
+            r"
+            class Foo
+              Error = Struct.new(:message)
+              TTL = build_ttl(1)
+              private_constant :Error, :TTL
+
+              def run
+                Error.new('boom')
+                TTL.to_i
+              end
+            end
+            ",
+        );
+        context.resolve();
+
+        assert_no_diagnostics!(&context);
+        assert_visibility_eq!(context, "Foo::Error", Visibility::Private);
+        assert_visibility_eq!(context, "Foo::TTL", Visibility::Private);
+    }
+
+    #[test]
+    fn retroactive_constant_visibility_on_promoted_constant_via_nested_definition() {
+        let mut context = graph_test();
+        context.index_uri(
+            "file:///foo.rb",
+            r"
+            class Foo
+              Error = Struct.new(:message)
+              class Error::Sub; end
+              private_constant :Error
+            end
+            ",
+        );
+        context.resolve();
+
+        assert_no_diagnostics!(&context);
+        assert_visibility_eq!(context, "Foo::Error", Visibility::Private);
+    }
+
+    #[test]
+    fn retroactive_constant_visibility_on_placeholder_todo_emits_diagnostic() {
+        let mut context = graph_test();
+        context.index_uri(
+            "file:///foo.rb",
+            r"
+            class Foo
+              class Foo::Bar::Baz; end
+              private_constant :Bar
+            end
+            ",
+        );
+        context.resolve();
+
+        assert_diagnostics_eq!(
+            context,
+            &["UndefinedConstantVisibilityTarget: undefined constant `Bar` for visibility change in `Foo` (3:21-3:24)"],
+            severity: Severity::Warning
+        );
+    }
+
+    #[test]
     fn retroactive_singleton_method_visibility_on_direct_member() {
         let mut context = graph_test();
         context.index_uri(
