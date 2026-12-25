@@ -741,24 +741,6 @@ impl Graph {
         }
     }
 
-    /// Unresolves a constant reference: removes it from the target declaration's reference set
-    /// and unresolves its underlying name.
-    fn unresolve_reference(&mut self, reference_id: ConstantReferenceId) -> Option<DeclarationId> {
-        let constant_ref = self.constant_references.get(&reference_id)?;
-        let name_id = *constant_ref.name_id();
-
-        if let Some(old_decl_id) = self.unresolve_name(name_id) {
-            self.declarations
-                .get_mut(&old_decl_id)
-                .expect("Tried to unresolve reference for declaration that doesn't exist in the graph")
-                .remove_constant_reference(&reference_id);
-
-            Some(old_decl_id)
-        } else {
-            None
-        }
-    }
-
     /// Removes a name from the graph and cleans up its name-to-name edges from parent names.
     fn remove_name(&mut self, name_id: NameId) {
         if let Some(name_ref) = self.names.get(&name_id) {
@@ -1366,12 +1348,18 @@ impl Graph {
         let dependents: Vec<NameDependent> = self.name_dependents.get(&name_id).cloned().unwrap_or_default();
         self.queue_ancestor_triggered_invalidation(name_id, queue);
 
-        let is_resolved = matches!(self.names.get(&name_id), Some(NameRef::Resolved(_)));
+        let old_decl_id = match self.names.get(&name_id) {
+            Some(NameRef::Resolved(resolved)) => Some(*resolved.declaration_id()),
+            _ => None,
+        };
 
         for dep in &dependents {
             if let NameDependent::Reference(ref_id) = dep {
-                if is_resolved {
-                    self.unresolve_reference(*ref_id);
+                if let Some(old_decl_id) = old_decl_id {
+                    self.unresolve_name(name_id);
+                    if let Some(decl) = self.declarations.get_mut(&old_decl_id) {
+                        decl.remove_constant_reference(ref_id);
+                    }
                 }
                 self.push_work(Unit::ConstantRef(*ref_id));
             }
@@ -2579,6 +2567,28 @@ mod incremental_resolution_tests {
             extras.is_empty() && missing.is_empty(),
             "Declaration mismatch:\n  Extra: {extras:?}\n  Missing: {missing:?}"
         );
+    }
+
+    #[test]
+    fn reopening_namespace_does_not_duplicate_references_sharing_a_name() {
+        let mut context = GraphTest::new();
+
+        context.index_uri(
+            "file:///foo.rb",
+            r"
+            module Foo
+              A = 1
+              A
+              A
+            end
+            ",
+        );
+        context.resolve();
+        assert_declaration_references_count_eq!(context, "Foo::A", 2);
+
+        context.index_uri("file:///reopen.rb", "module Foo; end");
+        context.resolve();
+        assert_declaration_references_count_eq!(context, "Foo::A", 2);
     }
 
     #[test]
