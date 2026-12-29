@@ -844,7 +844,7 @@ impl<'a> RubyOperationBuilder<'a> {
             })
             .collect::<Vec<(NameId, Offset)>>();
 
-        if mixin_arguments.is_empty() || !has_owner {
+        if mixin_arguments.is_empty() {
             return;
         }
 
@@ -857,10 +857,12 @@ impl<'a> RubyOperationBuilder<'a> {
                     offset,
                 }));
 
-            self.operations.push(Operation::Mixin(op::Mixin {
-                kind,
-                target: Target::Constant(name_id),
-            }));
+            if has_owner {
+                self.operations.push(Operation::Mixin(op::Mixin {
+                    kind,
+                    target: Target::Constant(name_id),
+                }));
+            }
         }
     }
 
