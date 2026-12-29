@@ -2915,6 +2915,34 @@ mod constant_reference_tests {
     }
 
     #[test]
+    fn dynamic_paths_are_reported_once() {
+        let context = index_source({
+            "
+            foo::Bar.baz
+            foo::Bar::Baz.qux
+            foo::Bar.singleton_class.baz
+            foo::Bar.baz += 1
+            p(foo::Bar < C1)
+            A = foo::Bar
+            B = C = foo::Bar::Baz
+            "
+        });
+
+        assert_local_diagnostics_eq!(
+            &context,
+            [
+                "DynamicConstantReference: Dynamic constant reference (1:1-1:4)",
+                "DynamicConstantReference: Dynamic constant reference (2:1-2:4)",
+                "DynamicConstantReference: Dynamic constant reference (3:1-3:4)",
+                "DynamicConstantReference: Dynamic constant reference (4:1-4:4)",
+                "DynamicConstantReference: Dynamic constant reference (5:3-5:6)",
+                "DynamicConstantReference: Dynamic constant reference (6:5-6:8)",
+                "DynamicConstantReference: Dynamic constant reference (7:9-7:12)",
+            ]
+        );
+    }
+
+    #[test]
     fn index_unresolved_constant_references_from_values() {
         let context = index_source({
             "

@@ -446,6 +446,7 @@ impl<'a> RubyOperationBuilder<'a> {
                     None
                 }
             }
+            Some(node) if matches!(node.as_constant_path_node(), Some(p) if Self::has_dynamic_root(&p)) => None,
             Some(node) => {
                 is_singleton_name = true;
                 self.index_constant_reference(node, true)
@@ -984,6 +985,7 @@ impl<'a> RubyOperationBuilder<'a> {
 
     fn index_constant_alias_target(&mut self, value: &ruby_prism::Node) -> Option<NameId> {
         match value {
+            node if matches!(node.as_constant_path_node(), Some(p) if Self::has_dynamic_root(&p)) => None,
             ruby_prism::Node::ConstantReadNode { .. } | ruby_prism::Node::ConstantPathNode { .. } => {
                 self.index_constant_reference(value, true)
             }
