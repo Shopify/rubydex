@@ -42,6 +42,7 @@ bitflags! {
         const DEPRECATED = 0b0001;
         const PROMOTABLE = 0b0010;
         const SINGLETON_METHOD_VISIBILITY = 0b0100;
+        const RBS_ALIAS = 0b1000;
     }
 }
 assert_mem_size!(DefinitionFlags, 1);
@@ -184,8 +185,13 @@ impl Definition {
             Definition::Module(d) => Some(d.name_offset()),
             Definition::SingletonClass(d) => Some(d.name_offset()),
             Definition::Method(d) => Some(d.name_offset()),
+            Definition::ConstantAlias(d) if self.is_rbs_alias() => Some(d.offset()),
             _ => None,
         }
+    }
+
+    pub(crate) fn is_rbs_alias(&self) -> bool {
+        matches!(self, Definition::ConstantAlias(d) if d.flags().contains(DefinitionFlags::RBS_ALIAS))
     }
 
     #[must_use]
