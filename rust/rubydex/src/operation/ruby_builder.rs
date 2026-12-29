@@ -839,6 +839,9 @@ impl<'a> RubyOperationBuilder<'a> {
                         Offset::from_prism_location(&arg.location()),
                         "Dynamic mixin argument".to_string(),
                     );
+                    if arg.as_constant_path_node().is_none() {
+                        self.visit(&arg);
+                    }
                     None
                 }
             })
