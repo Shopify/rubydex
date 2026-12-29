@@ -3270,6 +3270,19 @@ mod method_reference_tests {
     }
 
     #[test]
+    fn index_call_shorthand_references() {
+        let context = index_source({
+            "
+            handler.(Foo, &Bar)
+            handler&.(Baz) { Qux }
+            "
+        });
+
+        assert_constant_references_eq!(&context, ["Foo", "Bar", "Baz", "Qux"]);
+        assert_method_references_eq!(&context, ["handler", "call", "handler", "call"]);
+    }
+
+    #[test]
     fn index_method_reference_alias_references() {
         let context = index_source({
             "
