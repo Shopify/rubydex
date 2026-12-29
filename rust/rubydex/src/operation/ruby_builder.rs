@@ -275,7 +275,7 @@ impl<'a> RubyOperationBuilder<'a> {
         }
     }
 
-    fn index_constant_reference(&mut self, node: &ruby_prism::Node, push_final_reference: bool) -> Option<NameId> {
+    fn index_constant_name(&mut self, node: &ruby_prism::Node) -> Option<(NameId, Offset)> {
         let mut parent_scope_id = ParentScope::None;
 
         let location = match node {
@@ -363,6 +363,11 @@ impl<'a> RubyOperationBuilder<'a> {
         let string_id = self.intern_string(name);
         let name_id = self.add_name(string_id, parent_scope_id, self.current_lexical_scope_name_id());
 
+        Some((name_id, offset))
+    }
+
+    fn index_constant_reference(&mut self, node: &ruby_prism::Node, push_final_reference: bool) -> Option<NameId> {
+        let (name_id, offset) = self.index_constant_name(node)?;
         if push_final_reference {
             self.operations
                 .push(Operation::ReferenceConstant(op::ReferenceConstant {
@@ -637,32 +642,12 @@ impl<'a> RubyOperationBuilder<'a> {
         let offset = Offset::from_prism_location(location);
         let (comments, flags) = self.find_comments_for(offset.start());
         let superclass_name = superclass_node.as_ref().and_then(|n| {
-            if let Some(id) = self.index_constant_reference(n, false) {
-                self.operations
-                    .push(Operation::ReferenceConstant(op::ReferenceConstant {
-                        name_id: id,
-                        uri_id: self.uri_id,
-                        offset: Offset::from_prism_location(&n.location()),
-                    }));
+            if let Some(id) = self.index_constant_reference(n, true) {
                 return Some(id);
             }
 
-            if let ruby_prism::Node::CallNode { .. } = n {
-                let call = n.as_call_node().unwrap();
-                if let Some(receiver) = call.receiver()
-                    && let Some(id) = self.index_constant_reference(&receiver, false)
-                {
-                    self.operations
-                        .push(Operation::ReferenceConstant(op::ReferenceConstant {
-                            name_id: id,
-                            uri_id: self.uri_id,
-                            offset: Offset::from_prism_location(&receiver.location()),
-                        }));
-                    return Some(id);
-                }
-            }
-
-            None
+            let receiver = n.as_call_node()?.receiver()?;
+            self.index_constant_reference(&receiver, true)
         });
 
         if let Some(superclass_node) = superclass_node
@@ -846,8 +831,8 @@ impl<'a> RubyOperationBuilder<'a> {
                         self.current_owner_name_id().unwrap(),
                         Offset::from_prism_location(&arg.location()),
                     ))
-                } else if let Some(name_id) = self.index_constant_reference(&arg, false) {
-                    Some((name_id, Offset::from_prism_location(&arg.location())))
+                } else if let Some(reference) = self.index_constant_name(&arg) {
+                    Some(reference)
                 } else {
                     self.add_diagnostic(
                         Rule::DynamicAncestor,
