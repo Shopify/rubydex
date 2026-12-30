@@ -590,6 +590,9 @@ impl<'a> RubyIndexer<'a> {
         promotable: bool,
     ) -> Option<DefinitionId> {
         let name_id = self.index_constant_reference(node, also_add_reference)?;
+        if also_add_reference {
+            self.local_graph.retain_name(name_id);
+        }
 
         // Get the location for the constant name/path only (not including the value)
         let location = match node {
@@ -878,6 +881,9 @@ impl<'a> RubyIndexer<'a> {
         also_add_reference: bool,
     ) -> Option<DefinitionId> {
         let name_id = self.index_constant_reference(name_node, also_add_reference)?;
+        if also_add_reference {
+            self.local_graph.retain_name(name_id);
+        }
 
         // Get the location for just the constant name (not including the namespace or value).
         let location = match name_node {
@@ -968,10 +974,9 @@ impl<'a> RubyIndexer<'a> {
                         return None;
                     }
 
-                    Some((
-                        self.current_owner_name_id().unwrap(),
-                        Offset::from_prism_location(&arg.location()),
-                    ))
+                    let name_id = self.current_owner_name_id().unwrap();
+                    self.local_graph.retain_name(name_id);
+                    Some((name_id, Offset::from_prism_location(&arg.location())))
                 } else if let Some(name_id) = self.index_constant_reference(&arg, false) {
                     Some((name_id, Offset::from_prism_location(&arg.location())))
                 } else {
@@ -1868,7 +1873,7 @@ impl Visit<'_> for RubyIndexer<'_> {
 
             // 2. Private instance method
             let method = Definition::Method(Box::new(MethodDefinition::new(
-                str_id,
+                self.local_graph.intern_string(format!("{name}()")),
                 self.uri_id,
                 offset,
                 name_offset,
@@ -2071,7 +2076,8 @@ impl Visit<'_> for RubyIndexer<'_> {
                     }
                     _ => (None, self.method_receiver(recv_ref, node.location())),
                 };
-                let reference = MethodRef::new(old_name_str_id, self.uri_id, old_offset.clone(), method_receiver);
+                let ref_str_id = self.local_graph.intern_string(format!("{old_name}()"));
+                let reference = MethodRef::new(ref_str_id, self.uri_id, old_offset.clone(), method_receiver);
                 self.local_graph.add_method_reference(reference);
 
                 let offset = Offset::from_prism_location(&node.location());

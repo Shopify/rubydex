@@ -1887,7 +1887,7 @@ mod tests {
         assert_eq!(strings.get(&StringId::from("$global_var")).unwrap().ref_count(), 1);
         assert_eq!(strings.get(&StringId::from("@@class_var")).unwrap().ref_count(), 1);
         assert_eq!(strings.get(&StringId::from("@instance_var")).unwrap().ref_count(), 1);
-        assert_eq!(strings.get(&StringId::from("old_method()")).unwrap().ref_count(), 2);
+        assert_eq!(strings.get(&StringId::from("old_method()")).unwrap().ref_count(), 3);
         assert_eq!(strings.get(&StringId::from("new_method()")).unwrap().ref_count(), 1);
         assert_eq!(strings.get(&StringId::from("$old_global")).unwrap().ref_count(), 2);
         assert_eq!(strings.get(&StringId::from("$new_global")).unwrap().ref_count(), 1);
@@ -2529,8 +2529,9 @@ mod tests {
 
 #[cfg(test)]
 mod incremental_resolution_tests {
+    use crate::indexing::IndexerBackend;
     use crate::model::ids::DeclarationId;
-    use crate::model::name::NameRef;
+    use crate::model::{ids::StringId, name::NameRef};
     use crate::test_utils::GraphTest;
     use crate::{
         assert_alias_targets_contain, assert_ancestors_eq, assert_constant_reference_to,
@@ -3929,6 +3930,44 @@ mod incremental_resolution_tests {
 
         assert_declaration_exists!(context, "Foo");
         assert_declaration_exists!(context, "Foo::<Foo>");
+    }
+
+    #[test]
+    fn deleting_document_keeps_names_used_by_others() {
+        let foo = "module Foo; def self.bar; end; Baz; end";
+
+        for (uri, source) in [
+            (
+                "file:///other.rb",
+                "module Foo; class << self; alias_method :baz, :bar; end; end",
+            ),
+            (
+                "file:///other.rb",
+                "module Foo; class << self; end; module_function; def bar; end; end",
+            ),
+            ("file:///other.rbs", "module Foo\n  def self?.bar: () -> void\nend"),
+            ("file:///other.rb", "module Foo; module Baz; extend self; end; end"),
+            ("file:///other.rb", "module Foo; Baz ||= 1; end"),
+            ("file:///other.rb", "module Foo; Baz ||= Foo; end"),
+        ] {
+            for backend in [IndexerBackend::RubyIndexer, IndexerBackend::OperationBuilder] {
+                let mut context = GraphTest::new_with_backend(backend);
+
+                context.index_uri("file:///foo.rb", foo);
+                if uri == "file:///other.rbs" {
+                    context.index_rbs_uri(uri, source);
+                } else {
+                    context.index_uri(uri, source);
+                }
+                context.resolve();
+
+                context.delete_uri(uri);
+                assert!(context.graph().strings().contains_key(&StringId::from("bar()")));
+
+                context.resolve();
+                assert_members_eq!(context, "Foo::<Foo>", ["bar()"]);
+            }
+        }
     }
 
     #[test]

@@ -148,6 +148,13 @@ impl LocalGraph {
         name_id
     }
 
+    /// Counts another use of a name that is already in the graph.
+    pub(crate) fn retain_name(&mut self, name_id: NameId) {
+        let name = self.names.get_mut(&name_id).unwrap();
+        name.increment_ref_count(1);
+        self.strings.get_mut(name.str()).unwrap().increment_ref_count(1);
+    }
+
     // Constant references
 
     #[must_use]

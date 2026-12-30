@@ -17,7 +17,7 @@ use crate::model::definitions::{
     PrependDefinition, Receiver, Signature, Signatures,
 };
 use crate::model::document::Document;
-use crate::model::ids::{ConstantReferenceId, DefinitionId, NameId, StringId, UriId};
+use crate::model::ids::{ConstantReferenceId, DefinitionId, NameId, UriId};
 use crate::model::name::ParentScope;
 use crate::model::references::ConstantReference;
 use crate::model::visibility::Visibility;
@@ -472,7 +472,7 @@ impl<'a> RBSIndexer<'a> {
     #[allow(clippy::too_many_arguments)]
     fn register_singleton_instance_method(
         &mut self,
-        str_id: StringId,
+        name: String,
         offset: Offset,
         name_offset: Offset,
         comments: Box<[Comment]>,
@@ -481,7 +481,7 @@ impl<'a> RBSIndexer<'a> {
         signatures: Signatures,
     ) {
         let singleton_def = Definition::Method(Box::new(MethodDefinition::new(
-            str_id,
+            self.local_graph.intern_string(name.clone()),
             self.uri_id,
             offset.clone(),
             name_offset.clone(),
@@ -495,7 +495,7 @@ impl<'a> RBSIndexer<'a> {
         self.register_definition(singleton_def, lexical_nesting_id);
 
         let instance_def = Definition::Method(Box::new(MethodDefinition::new(
-            str_id,
+            self.local_graph.intern_string(name),
             self.uri_id,
             offset,
             name_offset,
@@ -747,7 +747,7 @@ impl Visit for RBSIndexer<'_> {
     }
 
     fn visit_method_definition_node(&mut self, def_node: &node::MethodDefinitionNode) {
-        let str_id = self.local_graph.intern_string(format!("{}()", def_node.name()));
+        let name = format!("{}()", def_node.name());
         let offset = Offset::from_rbs_location(&def_node.location());
         let name_offset = Offset::from_rbs_location(&def_node.name_location());
         let comments = self.collect_comments(def_node.comment());
@@ -757,7 +757,7 @@ impl Visit for RBSIndexer<'_> {
 
         if def_node.kind() == node::MethodDefinitionKind::SingletonInstance {
             self.register_singleton_instance_method(
-                str_id,
+                name,
                 offset,
                 name_offset,
                 comments,
@@ -795,7 +795,7 @@ impl Visit for RBSIndexer<'_> {
         };
 
         let definition = Definition::Method(Box::new(MethodDefinition::new(
-            str_id,
+            self.local_graph.intern_string(name),
             self.uri_id,
             offset,
             name_offset,
