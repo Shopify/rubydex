@@ -8,7 +8,7 @@ GEM
   specs:
     ast (2.4.3)
     drb (2.2.3)
-    erb (6.0.6)
+    erb (6.1.0)
     extconf_compile_commands_json (0.0.7)
     fiddle (1.1.8)
     io-console (0.8.2)
@@ -51,7 +51,7 @@ GEM
       logger
       prism (>= 1.6.0)
       tsort
-    rdoc (8.0.0)
+    rdoc (8.1.0)
       erb
       prism (>= 1.6.0)
       rbs (>= 4.0.0)
