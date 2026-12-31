@@ -639,12 +639,13 @@ impl<'a> Resolver<'a> {
                     if let Some(member) = namespace
                         .member(&target)
                         .and_then(|member_id| self.graph.declarations().get(member_id))
-                        && matches!(
-                            member,
+                        && match member {
                             Declaration::Constant(_)
-                                | Declaration::ConstantAlias(_)
-                                | Declaration::Namespace(Namespace::Class(_) | Namespace::Module(_))
-                        )
+                            | Declaration::ConstantAlias(_)
+                            | Declaration::Namespace(Namespace::Class(_) | Namespace::Module(_)) => true,
+                            Declaration::Namespace(Namespace::Todo(_)) => !member.definitions().is_empty(),
+                            _ => false,
+                        }
                     {
                         // `add_declaration` deduplicates by fully qualified name, so this appends
                         // the visibility definition to the existing constant declaration.
