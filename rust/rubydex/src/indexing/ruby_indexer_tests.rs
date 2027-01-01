@@ -2974,7 +2974,7 @@ mod constant_reference_tests {
         assert_constant_references_eq!(
             &context,
             [
-                "<C1>", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11"
+                "<C1>", "C1", "C2", "C3", "C4", "C5", "C7", "C6", "C8", "C9", "C10", "C11"
             ]
         );
     }
@@ -3938,6 +3938,36 @@ mod mixin_tests {
             ]
         );
         assert!(context.graph().definitions().is_empty());
+    }
+
+    #[test]
+    fn index_references_inside_dynamic_mixin_arguments() {
+        let context = index_source({
+            "
+            class Foo
+              include Bar[:baz]
+              prepend Qux.new(Quux)
+              extend Corge.build { Grault }
+              include self.class::Garply
+            end
+            "
+        });
+
+        assert_constant_references_eq!(
+            &context,
+            ["<Bar>", "Bar", "<Qux>", "Qux", "Quux", "<Corge>", "Corge", "Grault"]
+        );
+        assert_method_references_eq!(&context, ["[]", "new", "build"]);
+        assert_local_diagnostics_eq!(
+            &context,
+            [
+                "DynamicAncestor: Dynamic mixin argument (2:11-2:20)",
+                "DynamicAncestor: Dynamic mixin argument (3:11-3:24)",
+                "DynamicAncestor: Dynamic mixin argument (4:10-4:32)",
+                "DynamicConstantReference: Dynamic constant reference (5:11-5:21)",
+                "DynamicAncestor: Dynamic mixin argument (5:11-5:29)"
+            ]
+        );
     }
 
     #[test]

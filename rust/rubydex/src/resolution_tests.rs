@@ -982,6 +982,28 @@ mod superclass_tests {
     use super::*;
 
     #[test]
+    fn resolving_qualified_superclass_and_mixin_references_at_the_constant_name() {
+        let mut context = graph_test();
+        context.index_uri("file:///defs.rb", "module A; class B; end; module M; end; end");
+        context.resolve();
+        context.index_uri("file:///foo.rb", {
+            r"
+            class C < A::B
+              include A::M
+              include A::M = Other
+            end
+            class D < A::B[1]; end
+            "
+        });
+        context.resolve();
+
+        assert_constant_reference_to!(context, "A::B", "file:///foo.rb:1:14-1:15");
+        assert_constant_reference_to!(context, "A::M", "file:///foo.rb:2:14-2:15");
+        assert_constant_reference_to!(context, "A::M", "file:///foo.rb:3:14-3:15");
+        assert_constant_reference_to!(context, "A::B", "file:///foo.rb:5:14-5:15");
+    }
+
+    #[test]
     fn linearizing_super_classes() {
         let mut context = graph_test();
         context.index_uri("file:///foo.rb", {
