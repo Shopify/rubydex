@@ -1568,7 +1568,10 @@ impl<'a> Resolver<'a> {
                         Some(Declaration::Namespace(_)) => {
                             found_namespace = true;
 
-                            match self.search_ancestors(id, *name.str()) {
+                            // Not Object's member unless the scope is Object: since Ruby 2.5, `Foo::Bar` raises NameError for a top-level `Bar`.
+                            let skip_object = id != *OBJECT_ID;
+
+                            match self.search_ancestors_skipping_object(id, *name.str(), skip_object) {
                                 Outcome::Resolved(declaration_id) => {
                                     self.graph.record_resolved_name(name_id, declaration_id);
                                     return Outcome::Resolved(declaration_id);
@@ -1749,11 +1752,23 @@ impl<'a> Resolver<'a> {
 
     /// Search for a member in a declaration's ancestor chain.
     fn search_ancestors(&mut self, declaration_id: DeclarationId, str_id: StringId) -> Outcome {
+        self.search_ancestors_skipping_object(declaration_id, str_id, false)
+    }
+
+    fn search_ancestors_skipping_object(
+        &mut self,
+        declaration_id: DeclarationId,
+        str_id: StringId,
+        skip_object: bool,
+    ) -> Outcome {
+        let skipped = |id: &DeclarationId| skip_object && *id == *OBJECT_ID;
         match self.linearize_ancestors(declaration_id) {
             Ancestors::Complete(ids) | Ancestors::Cyclic(ids) => ids
                 .iter()
                 .find_map(|ancestor_id| {
-                    if let Ancestor::Complete(ancestor_id) = ancestor_id {
+                    if let Ancestor::Complete(ancestor_id) = ancestor_id
+                        && !skipped(ancestor_id)
+                    {
                         self.graph
                             .declarations()
                             .get(ancestor_id)
@@ -1779,6 +1794,7 @@ impl<'a> Resolver<'a> {
                                 };
                             }
                         }
+                        Ancestor::Complete(ancestor_id) if skipped(&ancestor_id) => {}
                         Ancestor::Complete(ancestor_id) => {
                             if let Some(id) = self
                                 .graph
