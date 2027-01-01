@@ -878,6 +878,7 @@ pub fn dead_code_candidates(graph: &Graph) -> Vec<DeclarationId> {
                             decl.constant_references()
                                 .is_some_and(<[ConstantReferenceId]>::is_empty)
                                 && !matches!(decl, Declaration::Namespace(Namespace::SingletonClass(_)))
+                                && !decl.name().ends_with("<anonymous>")
                                 && !decl.has_no_definitions()
                                 && !is_built_in(graph, decl)
                         })
@@ -4172,5 +4173,25 @@ mod tests {
         context.resolve();
 
         assert_dead_code_candidates!(context, ["Unused"]);
+    }
+
+    #[test]
+    fn dead_code_candidates_excludes_anonymous_namespaces() {
+        let mut context = GraphTest::new();
+        context.index_uri(
+            "file:///foo.rb",
+            r"
+            Named = Module.new
+            Module.new do
+              class Inner; end
+              def helper; end
+            end
+            Object.prepend(Module.new { def patched; end })
+            Class.new(StandardError)
+            ",
+        );
+        context.resolve();
+
+        assert_dead_code_candidates!(context, ["Inner", "Named"]);
     }
 }
