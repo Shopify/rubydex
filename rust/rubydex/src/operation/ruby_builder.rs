@@ -1786,13 +1786,9 @@ impl Visit<'_> for RubyOperationBuilder<'_> {
             });
         };
 
-        let message_loc = if node.name().as_slice().is_empty() {
-            // Incomplete calls like `Foo.` have no message. We still index them using the call operator location, so
-            // that the receiver's singleton class gets created, which completion depends on
-            node.call_operator_loc()
-        } else {
-            node.message_loc()
-        };
+        // Incomplete calls like `Foo.` and the shorthand `foo.(arg)` have no message. We index them using the call operator
+        // location. For `Foo.`, that creates the receiver's singleton class, which completion depends on
+        let message_loc = node.message_loc().or_else(|| node.call_operator_loc());
 
         let Some(message_loc) = message_loc else {
             return;
