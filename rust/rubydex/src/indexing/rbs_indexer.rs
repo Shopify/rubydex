@@ -509,6 +509,15 @@ impl<'a> RBSIndexer<'a> {
         self.register_definition(instance_def, lexical_nesting_id);
     }
 
+    /// Returns the offset of a method or attribute name.
+    ///
+    /// This reads the location of the name's symbol node instead of the member's `name_location`. For backquoted names
+    /// (e.g. ``def `foo bar`: () -> void``), the RBS parser builds the symbol with the correct location, but does not
+    /// set the member's name range, which is then left uninitialized. See ruby/rbs#3395.
+    fn method_name_offset(name: &node::SymbolNode) -> Offset {
+        Offset::from_rbs_location(&name.location())
+    }
+
     /// Extracts definition flags from the list of RBS annotations.
     ///
     /// panics when a non-annotation node is encountered in the list, since only annotations should be present.
@@ -705,7 +714,7 @@ impl Visit for RBSIndexer<'_> {
         self.register_attribute_methods(
             attribute_node.name().as_str(),
             Offset::from_rbs_location(&attribute_node.location()),
-            Offset::from_rbs_location(&attribute_node.name_location()),
+            Self::method_name_offset(&attribute_node.name()),
             self.collect_comments(attribute_node.comment()),
             Self::flags(&attribute_node.annotations()),
             self.parent_lexical_scope_id(),
@@ -720,7 +729,7 @@ impl Visit for RBSIndexer<'_> {
         self.register_attribute_methods(
             attribute_node.name().as_str(),
             Offset::from_rbs_location(&attribute_node.location()),
-            Offset::from_rbs_location(&attribute_node.name_location()),
+            Self::method_name_offset(&attribute_node.name()),
             self.collect_comments(attribute_node.comment()),
             Self::flags(&attribute_node.annotations()),
             self.parent_lexical_scope_id(),
@@ -735,7 +744,7 @@ impl Visit for RBSIndexer<'_> {
         self.register_attribute_methods(
             attribute_node.name().as_str(),
             Offset::from_rbs_location(&attribute_node.location()),
-            Offset::from_rbs_location(&attribute_node.name_location()),
+            Self::method_name_offset(&attribute_node.name()),
             self.collect_comments(attribute_node.comment()),
             Self::flags(&attribute_node.annotations()),
             self.parent_lexical_scope_id(),
@@ -749,7 +758,7 @@ impl Visit for RBSIndexer<'_> {
     fn visit_method_definition_node(&mut self, def_node: &node::MethodDefinitionNode) {
         let str_id = self.local_graph.intern_string(format!("{}()", def_node.name()));
         let offset = Offset::from_rbs_location(&def_node.location());
-        let name_offset = Offset::from_rbs_location(&def_node.name_location());
+        let name_offset = Self::method_name_offset(&def_node.name());
         let comments = self.collect_comments(def_node.comment());
         let flags = Self::flags(&def_node.annotations());
         let lexical_nesting_id = self.parent_lexical_scope_id();
@@ -825,7 +834,7 @@ mod tests {
 
     use crate::diagnostic::Severity;
     use crate::indexing::rbs_indexer::RBSIndexer;
-    use crate::model::definitions::{Definition, DefinitionFlags, Parameter, Signatures};
+    use crate::model::definitions::{Definition, DefinitionFlags, MethodDefinition, Parameter, Signatures};
     use crate::model::visibility::Visibility;
     use crate::test_utils::LocalGraphTest;
     use crate::{
@@ -1841,5 +1850,136 @@ mod tests {
                 assert_string_eq!(context, param.str(), "block");
             });
         });
+    }
+
+    fn methods_named<'a>(context: &'a LocalGraphTest, name: &str) -> Vec<&'a MethodDefinition> {
+        context
+            .graph()
+            .definitions()
+            .values()
+            .filter_map(|definition| match definition {
+                Definition::Method(method)
+                    if context
+                        .graph()
+                        .strings()
+                        .get(method.str_id())
+                        .is_some_and(|string| string.as_str() == name) =>
+                {
+                    Some(method.as_ref())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn index_method_definition_with_backquoted_name() {
+        let context = index_source({
+            "
+            class Foo
+              def `foo bar`: () -> void
+              def self.`baz qux`: () -> void
+              def self?.`quux corge`: () -> void
+              def self.`❨╯°□°❩╯︵┻━┻`: () -> nil
+            end
+            "
+        });
+
+        assert_no_local_diagnostics!(&context);
+        // The class, one definition for each method and a second one for the `self?` method
+        assert_eq!(context.graph().definitions().len(), 6);
+
+        for (name, source) in [
+            ("foo bar()", "`foo bar`"),
+            ("baz qux()", "`baz qux`"),
+            ("quux corge()", "`quux corge`"),
+            ("❨╯°□°❩╯︵┻━┻()", "`❨╯°□°❩╯︵┻━┻`"),
+        ] {
+            let methods = methods_named(&context, name);
+            assert!(!methods.is_empty(), "expected `{name}` method definition");
+
+            for method in methods {
+                assert_offset_string!(&context, method.name_offset(), source);
+            }
+        }
+    }
+
+    #[test]
+    fn index_attribute_members_with_backquoted_name() {
+        let context = index_source({
+            "
+            class Foo
+              attr_reader `reader name`: String
+              attr_writer `writer name`: String
+              attr_accessor `accessor name`: String
+              attr_reader self.`singleton name`: String
+            end
+            "
+        });
+
+        assert_no_local_diagnostics!(&context);
+        assert_eq!(context.graph().definitions().len(), 6);
+
+        for (name, source) in [
+            ("reader name()", "`reader name`"),
+            ("writer name=()", "`writer name`"),
+            ("accessor name()", "`accessor name`"),
+            ("accessor name=()", "`accessor name`"),
+            ("singleton name()", "`singleton name`"),
+        ] {
+            let methods = methods_named(&context, name);
+            assert_eq!(methods.len(), 1, "expected one `{name}` method definition");
+            assert_offset_string!(&context, methods[0].name_offset(), source);
+        }
+
+        for (name, source) in [
+            ("writer name=()", "`writer name`"),
+            ("accessor name=()", "`accessor name`"),
+        ] {
+            let signature = &methods_named(&context, name)[0].signatures().as_slice()[0];
+            let [Parameter::RequiredPositional(parameter)] = signature.as_ref() else {
+                panic!("expected `{name}` to have one required positional parameter");
+            };
+            assert_offset_string!(&context, parameter.offset(), source);
+        }
+    }
+
+    #[test]
+    fn index_method_definition_name_offsets_for_operators_and_suffixed_names() {
+        let context = index_source({
+            "
+            class Foo
+              def +: (Foo) -> Foo
+              def []: (Integer) -> Foo
+              def []=: (Integer, Foo) -> Foo
+              def !: () -> bool
+              def `: (String) -> String
+              def empty?: () -> bool
+              def save!: () -> void
+              def name=: (String) -> String
+              def type: () -> String
+              attr_reader self?: bool
+            end
+            "
+        });
+
+        assert_no_local_diagnostics!(&context);
+
+        for (name, source) in [
+            ("+()", "+"),
+            ("[]()", "[]"),
+            ("[]=()", "[]="),
+            ("!()", "!"),
+            ("`()", "`"),
+            ("empty?()", "empty?"),
+            ("save!()", "save!"),
+            ("name=()", "name="),
+            ("type()", "type"),
+            ("self?()", "self?"),
+        ] {
+            let methods = methods_named(&context, name);
+            assert_eq!(methods.len(), 1, "expected one `{name}` method definition");
+            assert_offset_string!(&context, methods[0].name_offset(), source);
+        }
     }
 }
