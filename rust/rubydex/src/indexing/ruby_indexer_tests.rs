@@ -2861,7 +2861,7 @@ mod constant_reference_tests {
             r##"
             puts C1
             puts C2::C3::C4
-            puts ignored0::IGNORED0
+            puts ignored0::IGNORED0::IGNORED1
             puts C6.foo
             foo = C7
             C8 << 42
@@ -2897,6 +2897,21 @@ mod constant_reference_tests {
                 "C14", "<C16>", "C15", "C16", "C17", "C18", "C19", "C20", "C21", "C22", "C23"
             ]
         );
+    }
+
+    #[test]
+    fn index_constants_defined_below_dynamic_paths() {
+        let context = index_source({
+            "
+            class foo::Bar::IGNORED0; end
+            foo::Bar::IGNORED1 ||= foo::Bar::IGNORED2 = C1
+            foo::Bar::IGNORED3, foo::Bar::IGNORED4 = 1, 2
+            foo::Bar::Baz.private_constant :X
+            foo::Bar::Baz.alias_method :b, :a
+            "
+        });
+
+        assert!(context.graph().definitions().is_empty());
     }
 
     #[test]

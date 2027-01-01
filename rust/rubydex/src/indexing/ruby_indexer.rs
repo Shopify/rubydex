@@ -417,9 +417,7 @@ impl<'a> RubyIndexer<'a> {
                         }
                     }
 
-                    parent_scope_id = self
-                        .index_constant_reference(&parent, true)
-                        .map_or(ParentScope::None, ParentScope::Some);
+                    parent_scope_id = ParentScope::Some(self.index_constant_reference(&parent, true)?);
                 } else {
                     parent_scope_id = ParentScope::TopLevel;
                 }
@@ -439,9 +437,7 @@ impl<'a> RubyIndexer<'a> {
                         }
                     }
 
-                    parent_scope_id = self
-                        .index_constant_reference(&parent, true)
-                        .map_or(ParentScope::None, ParentScope::Some);
+                    parent_scope_id = ParentScope::Some(self.index_constant_reference(&parent, true)?);
                 } else {
                     parent_scope_id = ParentScope::TopLevel;
                 }
@@ -467,9 +463,7 @@ impl<'a> RubyIndexer<'a> {
                         }
                     }
 
-                    parent_scope_id = self
-                        .index_constant_reference(&parent, true)
-                        .map_or(ParentScope::None, ParentScope::Some);
+                    parent_scope_id = ParentScope::Some(self.index_constant_reference(&parent, true)?);
                 } else {
                     parent_scope_id = ParentScope::TopLevel;
                 }
@@ -619,6 +613,15 @@ impl<'a> RubyIndexer<'a> {
         self.add_member_to_current_owner(definition_id);
 
         Some(definition_id)
+    }
+
+    fn has_dynamic_root(path: &ruby_prism::ConstantPathNode) -> bool {
+        match path.parent() {
+            Some(ruby_prism::Node::ConstantReadNode { .. }) | None => false,
+            Some(parent) => parent
+                .as_constant_path_node()
+                .is_none_or(|path| Self::has_dynamic_root(&path)),
+        }
     }
 
     fn handle_class_definition(
@@ -1184,7 +1187,14 @@ impl<'a> RubyIndexer<'a> {
 
         let receiver_name_id = match &receiver {
             Some(ruby_prism::Node::ConstantPathNode { .. } | ruby_prism::Node::ConstantReadNode { .. }) => {
-                self.index_constant_reference(receiver.as_ref().unwrap(), true)
+                let name_id = self.index_constant_reference(receiver.as_ref().unwrap(), true);
+                if name_id.is_none() {
+                    if let Some(arguments) = node.arguments() {
+                        self.visit_arguments_node(&arguments);
+                    }
+                    return;
+                }
+                name_id
             }
             Some(ruby_prism::Node::SelfNode { .. }) | None => match self.nesting_stack.last() {
                 Some(Nesting::Method(_)) => {
@@ -1730,6 +1740,12 @@ impl Visit<'_> for RubyIndexer<'_> {
 
     fn visit_constant_path_write_node(&mut self, node: &ruby_prism::ConstantPathWriteNode) {
         let value = node.value();
+        if Self::has_dynamic_root(&node.target()) {
+            self.visit_constant_path_node(&node.target());
+            self.visit(&value);
+            return;
+        }
+
         if self.handle_dynamic_class_or_module(&node.as_node(), &value) {
             return;
         }
@@ -2059,18 +2075,19 @@ impl Visit<'_> for RubyIndexer<'_> {
                 let (new_name, _new_offset) = &names[0];
                 let (old_name, old_offset) = &names[1];
 
-                let new_name_str_id = self.local_graph.intern_string(format!("{new_name}()"));
-                let old_name_str_id = self.local_graph.intern_string(format!("{old_name}()"));
-
                 let (receiver, method_receiver) = match recv_ref {
                     Some(
                         recv @ (ruby_prism::Node::ConstantPathNode { .. } | ruby_prism::Node::ConstantReadNode { .. }),
                     ) => {
-                        let name_id = self.index_constant_reference(recv, true);
-                        (name_id.map(Receiver::ConstantReceiver), name_id)
+                        let Some(name_id) = self.index_constant_reference(recv, true) else {
+                            return;
+                        };
+                        (Some(Receiver::ConstantReceiver(name_id)), Some(name_id))
                     }
                     _ => (None, self.method_receiver(recv_ref, node.location())),
                 };
+                let new_name_str_id = self.local_graph.intern_string(format!("{new_name}()"));
+                let old_name_str_id = self.local_graph.intern_string(format!("{old_name}()"));
                 let reference = MethodRef::new(old_name_str_id, self.uri_id, old_offset.clone(), method_receiver);
                 self.local_graph.add_method_reference(reference);
 
