@@ -395,7 +395,7 @@ impl<'a> RubyIndexer<'a> {
         }
     }
 
-    fn index_constant_reference(&mut self, node: &ruby_prism::Node, push_final_reference: bool) -> Option<NameId> {
+    fn index_constant_name(&mut self, node: &ruby_prism::Node) -> Option<(NameId, Offset)> {
         let mut parent_scope_id = ParentScope::None;
 
         let location = match node {
@@ -488,6 +488,11 @@ impl<'a> RubyIndexer<'a> {
             .local_graph
             .add_name(string_id, parent_scope_id, self.current_lexical_scope_name_id());
 
+        Some((name_id, offset))
+    }
+
+    fn index_constant_reference(&mut self, node: &ruby_prism::Node, push_final_reference: bool) -> Option<NameId> {
+        let (name_id, offset) = self.index_constant_name(node)?;
         if push_final_reference {
             self.local_graph
                 .add_constant_reference(ConstantReference::new(name_id, self.uri_id, offset));
@@ -633,30 +638,14 @@ impl<'a> RubyIndexer<'a> {
         let (comments, flags) = self.find_comments_for(offset.start());
         let lexical_nesting_id = self.parent_lexical_scope_id();
         let superclass = superclass_node.as_ref().and_then(|n| {
-            // Try direct constant reference first
-            if let Some(id) = self.index_constant_reference(n, false) {
-                return Some(self.local_graph.add_constant_reference(ConstantReference::new(
-                    id,
-                    self.uri_id,
-                    Offset::from_prism_location(&n.location()),
-                )));
-            }
-
-            // For call nodes (e.g. `ActiveRecord::Migration[7.0]`), try the receiver constant
-            if let ruby_prism::Node::CallNode { .. } = n {
-                let call = n.as_call_node().unwrap();
-                if let Some(receiver) = call.receiver()
-                    && let Some(id) = self.index_constant_reference(&receiver, false)
-                {
-                    return Some(self.local_graph.add_constant_reference(ConstantReference::new(
-                        id,
-                        self.uri_id,
-                        Offset::from_prism_location(&receiver.location()),
-                    )));
-                }
-            }
-
-            None
+            let (id, offset) = self.index_constant_name(n).or_else(|| {
+                let receiver = n.as_call_node()?.receiver()?;
+                self.index_constant_name(&receiver)
+            })?;
+            Some(
+                self.local_graph
+                    .add_constant_reference(ConstantReference::new(id, self.uri_id, offset)),
+            )
         });
 
         if let Some(superclass_node) = superclass_node
@@ -972,8 +961,8 @@ impl<'a> RubyIndexer<'a> {
                         self.current_owner_name_id().unwrap(),
                         Offset::from_prism_location(&arg.location()),
                     ))
-                } else if let Some(name_id) = self.index_constant_reference(&arg, false) {
-                    Some((name_id, Offset::from_prism_location(&arg.location())))
+                } else if let Some(reference) = self.index_constant_name(&arg) {
+                    Some(reference)
                 } else {
                     self.local_graph.add_diagnostic(
                         Rule::DynamicAncestor,
