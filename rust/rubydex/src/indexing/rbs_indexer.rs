@@ -3,18 +3,18 @@
 use core::panic;
 
 use ruby_rbs::node::{
-    self, AliasKind, AttrAccessorNode, AttrReaderNode, AttrWriterNode, AttributeKind, AttributeVisibility, ClassNode,
-    CommentNode, ConstantNode, ExtendNode, FunctionTypeNode, GlobalNode, IncludeNode, ModuleNode, Node, NodeList,
-    PrependNode, TypeNameNode, Visit,
+    self, AliasKind, AttrAccessorNode, AttrReaderNode, AttrWriterNode, AttributeKind, AttributeVisibility,
+    ClassAliasNode, ClassNode, CommentNode, ConstantNode, ExtendNode, FunctionTypeNode, GlobalNode, IncludeNode,
+    ModuleAliasNode, ModuleNode, Node, NodeList, PrependNode, TypeNameNode, Visit,
 };
 
 use crate::diagnostic::Rule;
 use crate::indexing::local_graph::LocalGraph;
 use crate::model::comment::Comment;
 use crate::model::definitions::{
-    ClassDefinition, ConstantDefinition, Definition, DefinitionFlags, ExtendDefinition, GlobalVariableDefinition,
-    IncludeDefinition, MethodAliasDefinition, MethodDefinition, Mixin, ModuleDefinition, Parameter, ParameterStruct,
-    PrependDefinition, Receiver, Signature, Signatures,
+    ClassDefinition, ConstantAliasDefinition, ConstantDefinition, Definition, DefinitionFlags, ExtendDefinition,
+    GlobalVariableDefinition, IncludeDefinition, MethodAliasDefinition, MethodDefinition, Mixin, ModuleDefinition,
+    Parameter, ParameterStruct, PrependDefinition, Receiver, Signature, Signatures,
 };
 use crate::model::document::Document;
 use crate::model::ids::{ConstantReferenceId, DefinitionId, NameId, StringId, UriId};
@@ -77,6 +77,9 @@ impl<'a> RBSIndexer<'a> {
             ParentScope::None
         };
 
+        // ruby-rbs 0.3 locates each parent symbol at the following `::`.
+        let mut start =
+            Offset::from_rbs_location(&type_name.location()).start() + if namespace.absolute() { 2 } else { 0 };
         for path_node in namespace.path().iter() {
             let Node::Symbol(symbol) = path_node else {
                 continue;
@@ -86,7 +89,9 @@ impl<'a> RBSIndexer<'a> {
             // Emit a constant reference for each parent-scope segment so it gets its own resolution
             // unit, mirroring the Ruby indexer (see `index_constant_reference`). Otherwise the
             // parent scope is an orphan name that never resolves, leaving qualified references stuck.
-            let offset = Offset::from_rbs_location(&symbol.location());
+            let end = start + u32::try_from(symbol.as_str().len()).expect("RBS name should fit into u32");
+            let offset = Offset::new(start, end);
+            start = end + 2;
             self.local_graph
                 .add_constant_reference(ConstantReference::new(name_id, self.uri_id, offset));
 
@@ -148,6 +153,37 @@ impl<'a> RBSIndexer<'a> {
                 .add_constant_reference(ConstantReference::new(name_id, self.uri_id, offset));
 
         self.add_mixin_to_current_lexical_scope(lexical_nesting_id, mixin_fn(constant_ref_id));
+    }
+
+    fn index_constant_alias(
+        &mut self,
+        new_name: &TypeNameNode,
+        old_name: &TypeNameNode,
+        comment: Option<CommentNode>,
+        annotations: &NodeList,
+    ) {
+        let lexical_nesting_id = self.parent_lexical_scope_id();
+        let nesting_name_id = self.nesting_name_id(lexical_nesting_id);
+
+        let name_id = self.index_type_name(new_name, nesting_name_id);
+        let target_name_id = self.index_type_name(old_name, nesting_name_id);
+        self.local_graph.add_constant_reference(ConstantReference::new(
+            target_name_id,
+            self.uri_id,
+            Offset::from_rbs_location(&old_name.name().location()),
+        ));
+
+        let constant = ConstantDefinition::new(
+            name_id,
+            self.uri_id,
+            Offset::from_rbs_location(&new_name.name().location()),
+            self.collect_comments(comment),
+            Self::flags(annotations) | DefinitionFlags::RBS_ALIAS,
+            lexical_nesting_id,
+        );
+        let definition = Definition::ConstantAlias(Box::new(ConstantAliasDefinition::new(target_name_id, constant)));
+
+        self.register_definition(definition, lexical_nesting_id);
     }
 
     fn add_member_to_current_lexical_scope(&mut self, owner_id: DefinitionId, member_id: DefinitionId) {
@@ -607,6 +643,24 @@ impl Visit for RBSIndexer<'_> {
         self.nesting_stack.pop();
     }
 
+    fn visit_class_alias_node(&mut self, alias_node: &ClassAliasNode) {
+        self.index_constant_alias(
+            &alias_node.new_name(),
+            &alias_node.old_name(),
+            alias_node.comment(),
+            &alias_node.annotations(),
+        );
+    }
+
+    fn visit_module_alias_node(&mut self, alias_node: &ModuleAliasNode) {
+        self.index_constant_alias(
+            &alias_node.new_name(),
+            &alias_node.old_name(),
+            alias_node.comment(),
+            &alias_node.annotations(),
+        );
+    }
+
     fn visit_constant_node(&mut self, constant_node: &ConstantNode) {
         let lexical_nesting_id = self.parent_lexical_scope_id();
         let nesting_name_id = self.nesting_name_id(lexical_nesting_id);
@@ -1040,6 +1094,40 @@ mod tests {
         assert_definition_at!(&context, "2:1-2:12", Constant, |def| {
             assert_def_name_eq!(&context, def, "FOO");
             assert_def_comments_eq!(&context, def, ["# Some documentation"]);
+        });
+    }
+
+    #[test]
+    fn index_class_and_module_alias_nodes() {
+        let context = index_source({
+            "
+            module Foo
+              # Some documentation
+              %a{deprecated}
+              class Bar = Baz::Qux
+            end
+            module Foo::Zip = ::Foo
+            "
+        });
+
+        assert_no_local_diagnostics!(&context);
+
+        assert_definition_at!(&context, "1:1-5:4", Module, |foo| {
+            assert_definition_at!(&context, "4:9-4:12", ConstantAlias, |def| {
+                assert_def_name_eq!(&context, def, "Bar");
+                assert_def_comments_eq!(&context, def, ["# Some documentation"]);
+                assert!(def.flags().contains(DefinitionFlags::DEPRECATED));
+                assert_eq!(foo.id(), def.lexical_nesting_id().unwrap());
+                assert_eq!(foo.members(), [def.id()]);
+            });
+        });
+        assert_definition_at!(&context, "6:13-6:16", ConstantAlias, |def| {
+            assert_def_name_eq!(&context, def, "Foo::Zip");
+            assert!(def.lexical_nesting_id().is_none());
+            assert_eq!(
+                Some(def.offset()),
+                context.graph().definitions()[&def.id()].name_offset()
+            );
         });
     }
 

@@ -4722,6 +4722,80 @@ mod promotability_tests {
     }
 
     #[test]
+    fn rbs_class_and_module_aliases_resolve_to_their_targets() {
+        let mut context = graph_test();
+        context.index_rbs_uri("file:///thread.rbs", {
+            "
+            class Thread
+              class Mutex
+                LIMIT: Integer
+              end
+              module Tools
+              end
+              class Lock = Mutex
+            end
+            class Mutex = Thread::Mutex
+            module Tools = ::Thread::Tools
+            "
+        });
+        context.index_uri("file:///foo.rb", {
+            "
+            class Foo < Mutex
+              include Tools
+              p Mutex::LIMIT
+            end
+            "
+        });
+        context.resolve();
+
+        assert_no_diagnostics!(&context);
+        assert_constant_alias_target_eq!(context, "Mutex", "Thread::Mutex");
+        assert_constant_alias_target_eq!(context, "Tools", "Thread::Tools");
+        assert_constant_alias_target_eq!(context, "Thread::Lock", "Thread::Mutex");
+        assert_constant_reference_to!(context, "Thread", "file:///thread.rbs:9:15-9:21");
+        assert_constant_reference_to!(context, "Thread::Mutex", "file:///thread.rbs:9:23-9:28");
+        assert_constant_reference_to!(context, "Thread", "file:///thread.rbs:10:18-10:24");
+        assert_constant_reference_to!(context, "Thread::Tools", "file:///thread.rbs:10:26-10:31");
+        assert_ancestors_eq!(
+            context,
+            "Foo",
+            [
+                "Foo",
+                "Thread::Tools",
+                "Thread::Mutex",
+                "Object",
+                "Kernel",
+                "BasicObject"
+            ]
+        );
+        assert_constant_reference_to!(context, "Thread::Mutex::LIMIT", "file:///foo.rb:3:12-3:17");
+    }
+
+    #[test]
+    fn ruby_definitions_resolve_before_rbs_aliases() {
+        let mut context = graph_test();
+        context.index_rbs_uri(
+            "file:///a.rbs",
+            "class Base\nend\nclass Lock = Base\nclass Queue = Base\n",
+        );
+        context.index_uri("file:///b.rb", {
+            "
+            class Custom; end
+            Lock = Custom
+            class Queue
+              def x; end
+            end
+            class Child < Lock; end
+            "
+        });
+        context.resolve();
+
+        assert_ancestors_eq!(context, "Child", ["Child", "Custom", "Object", "Kernel", "BasicObject"]);
+        assert_members_eq!(context, "Queue", ["x()"]);
+        assert_no_members!(context, "Base");
+    }
+
+    #[test]
     fn rbs_constant_is_promotable_for_singleton_call() {
         let mut context = graph_test();
         context.index_rbs_uri("file:///env.rbs", "ENV: untyped");

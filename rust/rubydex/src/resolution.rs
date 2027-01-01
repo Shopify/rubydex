@@ -1904,7 +1904,7 @@ impl<'a> Resolver<'a> {
                     let Some(definition) = self.graph.definitions().get(&id) else {
                         continue;
                     };
-                    let uri_rank = *uri_ranks.get(definition.uri_id()).unwrap();
+                    let uri_rank = (definition.is_rbs_alias(), *uri_ranks.get(definition.uri_id()).unwrap());
 
                     match definition {
                         Definition::Class(def) => {
