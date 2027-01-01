@@ -21,6 +21,24 @@ mod constant_resolution_tests {
     use super::*;
 
     #[test]
+    fn constructor_blocks_assigned_below_dynamic_paths_keep_their_lexical_scope() {
+        let mut context = graph_test();
+        context.index_uri("file:///host.rb", {
+            "
+            module Known; end
+            module Host
+              factory::Sources::Segment = Class.new { X = 1; def run; end }
+              factory::Mixin = Module.new { Y = ::Known }
+            end
+            "
+        });
+        context.resolve();
+
+        assert_members_eq!(context, "Host", ["X", "Y"]);
+        assert_declaration_references_count_eq!(context, "Known", 1);
+    }
+
+    #[test]
     fn resolving_top_level_references() {
         let mut context = graph_test();
         context.index_uri("file:///bar.rb", {

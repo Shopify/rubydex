@@ -2861,7 +2861,7 @@ mod constant_reference_tests {
             r##"
             puts C1
             puts C2::C3::C4
-            puts ignored0::IGNORED0
+            puts ignored0::IGNORED0::IGNORED1
             puts C6.foo
             foo = C7
             C8 << 42
@@ -2895,6 +2895,49 @@ mod constant_reference_tests {
             [
                 "C1", "C2", "C3", "C4", "<C6>", "C6", "C7", "<C8>", "C8", "C9", "C10", "C11", "<C12>", "C12", "C13",
                 "C14", "<C16>", "C15", "C16", "C17", "C18", "C19", "C20", "C21", "C22", "C23"
+            ]
+        );
+    }
+
+    #[test]
+    fn index_constants_defined_below_dynamic_paths() {
+        let context = index_source({
+            "
+            class foo::Bar::IGNORED0; end
+            foo::Bar::IGNORED1 ||= foo::Bar::IGNORED2 = C1
+            foo::Bar::IGNORED3, foo::Bar::IGNORED4 = 1, 2
+            foo::Bar::Baz.private_constant :X
+            foo::Bar::Baz.alias_method :b, :a
+            "
+        });
+
+        assert!(context.graph().definitions().is_empty());
+    }
+
+    #[test]
+    fn dynamic_paths_are_reported_once() {
+        let context = index_source({
+            "
+            foo::Bar.baz
+            foo::Bar::Baz.qux
+            foo::Bar.singleton_class.baz
+            foo::Bar.baz += 1
+            p(foo::Bar < C1)
+            A = foo::Bar
+            B = C = foo::Bar::Baz
+            "
+        });
+
+        assert_local_diagnostics_eq!(
+            &context,
+            [
+                "DynamicConstantReference: Dynamic constant reference (1:1-1:4)",
+                "DynamicConstantReference: Dynamic constant reference (2:1-2:4)",
+                "DynamicConstantReference: Dynamic constant reference (3:1-3:4)",
+                "DynamicConstantReference: Dynamic constant reference (4:1-4:4)",
+                "DynamicConstantReference: Dynamic constant reference (5:3-5:6)",
+                "DynamicConstantReference: Dynamic constant reference (6:5-6:8)",
+                "DynamicConstantReference: Dynamic constant reference (7:9-7:12)",
             ]
         );
     }
