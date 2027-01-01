@@ -154,6 +154,13 @@ impl<'a> RubyOperationBuilder<'a> {
         string_id
     }
 
+    /// Counts another use of a name that is already in the graph.
+    fn retain_name(&mut self, name_id: NameId) {
+        let name = self.names.get_mut(&name_id).unwrap();
+        name.increment_ref_count(1);
+        self.strings.get_mut(name.str()).unwrap().increment_ref_count(1);
+    }
+
     fn add_name(&mut self, str: StringId, parent_scope: ParentScope, nesting: Option<NameId>) -> NameId {
         let name = Name::new(&self.names, str, parent_scope, nesting);
         let name_id = name.id();
@@ -842,10 +849,9 @@ impl<'a> RubyOperationBuilder<'a> {
                         return None;
                     }
 
-                    Some((
-                        self.current_owner_name_id().unwrap(),
-                        Offset::from_prism_location(&arg.location()),
-                    ))
+                    let name_id = self.current_owner_name_id().unwrap();
+                    self.retain_name(name_id);
+                    Some((name_id, Offset::from_prism_location(&arg.location())))
                 } else if let Some(name_id) = self.index_constant_reference(&arg, false) {
                     Some((name_id, Offset::from_prism_location(&arg.location())))
                 } else {
@@ -948,6 +954,9 @@ impl<'a> RubyOperationBuilder<'a> {
         promotable: bool,
     ) -> Option<()> {
         let name_id = self.index_constant_reference(node, also_add_reference)?;
+        if also_add_reference {
+            self.retain_name(name_id);
+        }
 
         let location = match node {
             ruby_prism::Node::ConstantWriteNode { .. } => node.as_constant_write_node().unwrap().name_loc(),
@@ -1012,6 +1021,9 @@ impl<'a> RubyOperationBuilder<'a> {
         also_add_reference: bool,
     ) -> Option<()> {
         let name_id = self.index_constant_reference(name_node, also_add_reference)?;
+        if also_add_reference {
+            self.retain_name(name_id);
+        }
 
         let location = match name_node {
             ruby_prism::Node::ConstantWriteNode { .. } => name_node.as_constant_write_node().unwrap().name_loc(),
@@ -1588,8 +1600,9 @@ impl Visit<'_> for RubyOperationBuilder<'_> {
             }));
             self.operations.push(Operation::ExitScope);
 
+            let instance_str_id = self.intern_string(format!("{name}()"));
             self.operations.push(Operation::EnterMethod(op::EnterMethod {
-                str_id,
+                str_id: instance_str_id,
                 uri_id: self.uri_id,
                 offset: offset.clone(),
                 name_offset: name_offset.clone(),
