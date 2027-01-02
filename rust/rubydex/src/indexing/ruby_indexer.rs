@@ -1751,7 +1751,13 @@ impl Visit<'_> for RubyIndexer<'_> {
     }
 
     fn visit_multi_write_node(&mut self, node: &ruby_prism::MultiWriteNode) {
-        for left in &node.lefts() {
+        // Every target is written: those before a splat, the splat's own (`A, *B = x`), and those after it.
+        let splat = node
+            .rest()
+            .and_then(|rest| rest.as_splat_node())
+            .and_then(|splat| splat.expression());
+        let targets: Vec<ruby_prism::Node> = node.lefts().iter().chain(splat).chain(node.rights().iter()).collect();
+        for left in targets {
             match left {
                 ruby_prism::Node::ConstantTargetNode { .. } | ruby_prism::Node::ConstantPathTargetNode { .. } => {
                     // Individual values aren't available in multi-write, so we default to
